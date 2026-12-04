@@ -2,17 +2,22 @@ import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MultipleLocator
-from matplotlib.colors import LogNorm
+
+from matplotlib.colors import LogNorm, ListedColormap
+
+from mpl_toolkits.axes_grid1 import make_axes_locatable
+
 from datetime import datetime
 import seaborn as sns
 import matplotlib.patches as patches
 
 from read_maven_sep import read_maven_sep_flux_data
-from read_mavenpy import load_maven_f_particle_flux
+from read_mavenpy import load_maven_particle_flux
 from parameters import (
     FONTSIZE_AXES_LABELS,
     FONTSIZE_AXES_TICKS,
-    FONTSIZE_TITLE
+    FONTSIZE_TITLE,
+    FIGURE_DIR
 )
 
 from obs_times import obs_times, obs_closest_times
@@ -44,16 +49,16 @@ def plot_heatmaps_all_attempts():
         
         df_ion_flux = sliced_df.iloc[:,4:32]
         print("df_ion_flux: \n", df_ion_flux.columns)
-        df_electron_flux = sliced_df.iloc[:,32:-2]
-        print("df_electron_flux: \n", df_electron_flux.columns)
+        df_electronlux = sliced_df.iloc[:,32:-2]
+        print("df_electronlux: \n", df_electronlux.columns)
         df_datetime = sliced_df["datetime"]
 
 
         df_ion = pd.concat([df_datetime, df_ion_flux], axis=1)
-        df_electron = pd.concat([df_datetime, df_electron_flux], axis=1)
+        df_electron = pd.concat([df_datetime, df_electronlux], axis=1)
 
-        df_ion.set_index('datetime', inplace=True)
-        df_electron.set_index('datetime', inplace=True)
+        df_ion = df_ion.set_index('datetime')
+        df_electron = df_electron.set_index('datetime')
 
         df_ion = df_ion.iloc[:, ::-1]
         df_electron = df_electron.iloc[:, ::-1]
@@ -411,24 +416,114 @@ def plot_heatmap_one_attempt(filename):
     plt.show()
 
 
-def plot_heatmap():
-    
-    df_ion, df_electron = load_maven_f_particle_flux(start_date='2024-03-17', end_date='2024-03-18', 
+def plot_heatmap_v2():
+  
+    df_ion_f, df_electron_f, df_ion_r, df_electron_r= load_maven_particle_flux(start_date='2024-03-17', end_date='2024-03-20', 
                                       sensor='s2')
 
-    
-    df_ion = df_ion[(df_ion['datetime']>=datetime.strptime("2024-03-17 00:00:00", "%Y-%m-%d %H:%M:%S")) & 
-            (df_ion['datetime'] <= datetime.strptime("2024-03-18 23:15:00", "%Y-%m-%d %H:%M:%S"))]
+    attenuator_df = df_ion_f[["attenuator_state"]]
+    print(attenuator_df.value_counts())
+    df_ion_f = df_ion_f[df_ion_f.quality_flag == 0]
+    df_electron_f = df_electron_f[df_electron_f.quality_flag == 0]
 
-    df_electron = df_electron[(df_electron['datetime']>=datetime.strptime("2024-03-17 00:00:00", "%Y-%m-%d %H:%M:%S")) & 
-            (df_electron['datetime'] <= datetime.strptime("2024-03-18 23:15:00", "%Y-%m-%d %H:%M:%S"))]
 
-    df_ion.set_index('datetime', inplace=True)
-    df_electron.set_index('datetime', inplace=True)
 
+
+    df_ion_f.drop(['quality_flag', 'attenuator_state'], axis=1, inplace=True)
+    df_electron_f.drop(['quality_flag', 'attenuator_state'], axis=1, inplace=True)
+    df_ion_f.set_index('datetime', inplace=True)
+    df_electron_f.set_index('datetime', inplace=True)
 
     fig, axes = plt.subplots(2, 1, figsize=(10, 12), sharex=True)
 
+    flag_cmap = ListedColormap(["white", "black"])
+
+    def add_flag_bar(ax, x, flag, size="4%", pad=0.05):
+        """Add a thin 0/1 bar above `ax`, aligned to its x-axis."""
+        flag = np.asarray(flag).ravel()
+        x = np.asarray(x)
+
+        divider = make_axes_locatable(ax)
+        ax_bar = divider.append_axes("top", size=size, pad=pad, sharex=ax)   # <- ax_bar is created here
+
+        ax_bar.pcolormesh(x, [0.5], flag[np.newaxis, :],
+                        cmap=flag_cmap, vmin=0, vmax=1, shading="nearest")
+        ax_bar.set_ylim(0, 1)
+
+        ax_bar.set_yticks([])
+        ax_bar.tick_params(labelbottom=False)
+        for s in ax_bar.spines.values():
+            s.set_edgecolor("gray")
+        return ax_bar
+
+    def add_colorbar(fig, mesh, ax, label=None):
+        """Vertical colorbar placed to the right of `ax`."""
+        divider = make_axes_locatable(ax)
+        cax = divider.append_axes("right", size="2%", pad=0.1)
+        return fig.colorbar(mesh, cax=cax, label=label)
+
+
+    x_ion = df_ion_f.index
+    y_ion = np.arange(df_ion_f.shape[1])
+
+    print("x_ion:", x_ion)
+    mesh0 = axes[0].pcolormesh(x_ion, y_ion, df_ion_f.T.to_numpy(),
+                            cmap="nipy_spectral", norm=LogNorm(vmin=0.01, vmax=1e4), shading="nearest")
+
+    print(np.asarray(x_ion).shape, np.asarray(attenuator_df).ravel().shape)   # both (172800,)
+    
+    
+    add_colorbar(fig, mesh0, axes[0], label="Z0")
+
+    
+
+    add_flag_bar(axes[0], x_ion, attenuator_df["attenuator_state"])
+
+    plt.show()
+
+def plot_heatmap(sensor, look_direction, current_date):
+
+    start_date = current_date - pd.Timedelta(days=2)
+    # start_date = datetime.combine(start_date, datetime.min.time())
+
+    end_date = current_date + pd.Timedelta(days=2)
+    # end_date = datetime.combine(end_date, datetime.min.time())
+
+    print("start_date: ", start_date)
+    start_str = start_date.strftime("%Y-%m-%d")
+    end_str = end_date.strftime("%Y-%m-%d")
+
+    df_ion_f, df_electron_f, df_ion_r, df_electron_r= load_maven_particle_flux(start_date=start_str, end_date=end_str, 
+                                      sensor=sensor)
+
+
+    if look_direction == 'f':
+        df_ion = df_ion_f
+        df_electron = df_electron_f
+    else:
+        df_ion = df_ion_r
+        df_electron = df_electron_r
+    df_ion = df_ion[(df_ion['datetime']>=start_date) & (df_ion['datetime'] <= end_date)]
+    df_electron = df_electron[(df_electron['datetime']>=start_date) & (df_electron['datetime'] <= end_date)]
+    #df_ion_f = df_ion_f[(df_ion_f['datetime']>=datetime.strptime("2024-03-17 00:00:00", "%Y-%m-%d %H:%M:%S")) & 
+    #        (df_ion_f['datetime'] <= datetime.strptime("2024-03-18 23:15:00", "%Y-%m-%d %H:%M:%S"))]
+
+    #df_electron = df_electron[(df_electron['datetime']>=datetime.strptime("2024-03-17 00:00:00", "%Y-%m-%d %H:%M:%S")) & 
+    #        (df_electron['datetime'] <= datetime.strptime("2024-03-18 23:15:00", "%Y-%m-%d %H:%M:%S"))]
+
+    df_ion = df_ion[df_ion.quality_flag == 0]
+    df_electron = df_electron[df_electron.quality_flag == 0]
+
+    df_ion = df_ion.drop(['quality_flag', 'attenuator_state'], axis=1)
+    df_electron = df_electron.drop(['quality_flag', 'attenuator_state'], axis=1)
+
+    df_ion = df_ion.set_index('datetime')
+    df_electron = df_electron.set_index('datetime')
+
+    print(df_ion)
+
+    fig, axes = plt.subplots(2, 1, figsize=(10, 12), sharex=True)
+    print("plotting")
     x_ion = df_ion.index
     y_ion = np.arange(df_ion.shape[1])
 
@@ -441,12 +536,12 @@ def plot_heatmap():
                     cmap="nipy_spectral", norm=LogNorm(vmin=0.01, vmax=1e4), shading="nearest")
 
 
-
     for ax in axes:
-        #ax.axvline(x=current_date,
-        #        linestyle='solid',
-        #        color='black',
-        #        label='')
+        ax.axvline(x=current_date,
+                linestyle='solid',
+                color='black',
+                label=f'{current_date}')
+        # ax.legend()
         
         #ax.axvline(x=donki_predict_date,
         #        linestyle='dashed',
@@ -466,12 +561,7 @@ def plot_heatmap():
 
         fig.subplots_adjust(right=0.9)  
         #cbar = fig.colorbar(mesh, ax=axes[0:2], orientation="vertical")
-
-
         ion_upper_bounds = [float(col.split('-')[1].split()[0]) for col in df_ion.columns]
-
-
-
         ion_axis_ticks = ion_upper_bounds[::3]
         ion_tick_indices = [i for i, value in enumerate(ion_upper_bounds) if value in ion_axis_ticks]
         ion_tick_labels = [int(value) if value.is_integer() else value for value in ion_axis_ticks]  
@@ -504,19 +594,43 @@ def plot_heatmap():
         plt.subplots_adjust(left=0.1, bottom=0.05, 
                             hspace=0.1)
 
-        fig.suptitle('test',
+
+        fig.suptitle(f'MAVEN/SEP {sensor}, {look_direction} look direction',
                     fontsize=18,
-                    y=0.91)
-    plt.show()
-        #plt.savefig(f'attempt_{count}_complete.png', 
-        #                    dpi=300, transparent=False)
+                    y=0.93)
+
+    #plt.savefig(FIGURE_DIR / f'{str(current_date.date())}_{sensor}_{look_direction}.png', 
+    #                        dpi=300, transparent=False)
         
+    plt.close()
 
+def generate_heatmaps_for_every_attempt():
 
+    sensor_list = ['s1', 's2']
+    look_direction_list = ['f', 'r']
+    obs_datetimes = [
+        #datetime.strptime("2023-05-05 18:35:00", "%Y-%m-%d %H:%M:%S"),
+        #datetime.strptime("2023-05-10 22:56:00", "%Y-%m-%d %H:%M:%S"),
+        #datetime.strptime("2023-09-01 21:04:00", "%Y-%m-%d %H:%M:%S"),
+        #datetime.strptime("2024-03-18 06:45:00", "%Y-%m-%d %H:%M:%S"), # detection
+    datetime.strptime("2024-05-18 00:33:00", "%Y-%m-%d %H:%M:%S"), # detection
+    #datetime.strptime("2024-05-20 01:15:00", "%Y-%m-%d %H:%M:%S"),
+    #datetime.strptime("2024-06-17 18:00:00", "%Y-%m-%d %H:%M:%S"),
+    #datetime.strptime("2024-08-04 00:21:00", "%Y-%m-%d %H:%M:%S"),
+    ] #  Actual observation times 
+    for obs in obs_datetimes:
+        for sensor in sensor_list:
+            for look_direction in look_direction_list:
+                    print(obs, look_direction, sensor)
+                    plot_heatmap(sensor, look_direction, obs)
 
 if __name__ == "__main__":
     # plot_heatmaps_all_attempts()
     # plot_heatmaps_all_attempts_electrons_only()
     # filename = "maven_f_flux_hr_aurora_attempt_1"
     # plot_heatmap_one_attempt(filename)
-    plot_heatmap()
+    generate_heatmaps_for_every_attempt()
+
+    
+    #current_date =  datetime.strptime("2024-03-18 06:45:00", "%Y-%m-%d %H:%M:%S")
+    #plot_heatmap(sensor='s1', look_direction='f', current_date=current_date)

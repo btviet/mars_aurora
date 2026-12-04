@@ -4,6 +4,7 @@ import cdflib
 import numpy as np
 import pandas as pd
 from datetime import datetime, timedelta
+import glob
 level = ['l1','l2']
 
 
@@ -39,18 +40,53 @@ f_elec_flux_column_labels = ['20.3-21.7 keV,e', '21.8-23.2 keV,e',
                              '180.9-233.1 keV,e']
 
 
+
+def retrieve_data_for_aurora_paper():
+
+    instrument = 'sep'
+    start_dates = ['2023-05-02', 
+                   '2023-05-07', 
+                   '2023-08-27',
+                   '2024-03-15', 
+                   '2024-05-15',
+                   '2024-05-17',
+                   '2024-06-14',
+                   '2024-08-01']
+    end_dates = ['2023-05-08', 
+                 '2023-05-13', 
+                 '2023-09-04', 
+                 '2024-03-21', 
+                 '2024-05-21',
+                 '2024-05-23',
+                 '2024-06-20',
+                 '2024-08-07']
+    level='l2'    
+    dataset_name = 's(.*)-svy-full'
+
+    for i in range(len(start_dates)):
+        start_date = start_dates[i]
+        end_date = end_dates[i]
+        print("start_date: ", start_date)
+        retrieve.sdc_retrieve(
+            instrument=instrument, destination_dir=DATA_DIR,
+            ext='cdf', level=level, coord='pl',
+            dataset_name = dataset_name,
+            start_date=start_date, end_date=end_date)
+
+
 def retrieve_data():
 
     instrument = 'sep'
-    start_date = '2024-03-19'
-    end_date = '2024-03-19'
+    start_date = '2024-05-10'
+    end_date = '2024-05-25'
     level='l2'
-    resolution = '30sec'
 
+
+    
     dataset_name = 's(.*)-svy-full'
     retrieve.sdc_retrieve(
         instrument=instrument, destination_dir=DATA_DIR,
-        ext='cdf', res=resolution, level=level, coord='pl',
+        ext='cdf', level=level, coord='pl',
         dataset_name = dataset_name,
         start_date=start_date, end_date=end_date)
 
@@ -63,47 +99,41 @@ def explore_data():
     level='l2'
     resolution = '30sec'
     cdf_file_1 = cdflib.CDF(DATA_DIR / "maven/data/sci/sep/l2/2015/03/mvn_sep_l2_s1-cal-svy-full_20150301_v04_r03.cdf")
-    timestamps = cdf_file_1.varget('epoch')
-
-    info = cdf_file_1.cdf_info()
-    print(info.zVariables)
-    attrs = cdf_file_1.varattsget('f_ion_flux_tot')
-    print(attrs)
-    #print(attrs['DEPEND_1'])      
-
-
-
-    attrs = cdf_file_1.varattsget('f_ion_flux')
-    print(attrs['DEPEND_1'])        # should print 'f_ion_energy'
-
-    energies = cdf_file_1.varget('f_ion_energy')
-    denergies = cdf_file_1.varget('f_ion_denergy')
-    print(energies.shape, energies)
-    print(cdf_file_1.varattsget('f_ion_energy')['UNITS'])
-    print(denergies)
     
-    #denergies = cdf_file_1.varget('f_ion_')
-    #print(energies.shape, energies)
-    #print(cdf_file_1.varattsget('f_ion_energy')['UNITS'])
+    print(cdf_file_1.globalattsget())
+    variables = cdf_file_1.cdf_info().zVariables
+    print("Variables:", variables)
+      
+    timestamps = cdf_file_1.varget("epoch")
+    quality_flags = cdf_file_1.varget('quality_flag')
+    #unique, counts = np.unique(quality_flags, return_counts=True)
+    #print("Unique Values:", unique)
+    #print("Counts:", counts)
 
-    #fluxes = cdf_file_1.varget('f_ion_flux')
-    #attrs = cdf_file_1.varattsget('f_ion_flux')
-    #print(attrs)    
-    #energy_var = attrs['DEPEND_1']
-    #print(energy_var)
-    #print(energy_var)
-
-    # variables = cdf_file_1.cdf_info().zVariables
-    #print("Variables:", variables)
-    #print(fluxes)
-    #print(np.shape(fluxes))
-    #print(np.shape(timestamps))
-    #print(type(fluxes))
-    #ar_attrs = cdf_file_1.varattsget('f_ion_flux')
-    #print(ar_attrs)
+    attrs = cdf_file_1.varattsget('quality_flag')
+    #print(attrs)
+    #print(attrs['DEPEND_1'])    
+    # info = cdf_file_1.cdf_info()
+    # print(info.zVariables)
+    attenuator_state = cdf_file_1.varget('attenuator_state')
+    #print(attenuator_state)
+    unique, counts = np.unique(attenuator_state, return_counts=True)
+    #print("Unique Values:", unique)
+    #print("Counts:", counts)
 
 
-def load_maven_f_particle_flux(start_date, end_date, sensor):
+    df = pd.DataFrame(timestamps, columns=['timestamp'])
+    df["attenuator"] = attenuator_state
+    df["quality_flag"] = quality_flags
+    df['datetime'] = pd.to_datetime(cdflib.cdfepoch.to_datetime(df['timestamp'].to_numpy()))
+    print(df)
+
+
+
+    print(df[(df.attenuator==1)])
+    print(df[(df.attenuator==1) & (df.quality_flag==0)])
+
+def load_maven_particle_flux(start_date, end_date, sensor):
 
     instrument = 'sep'
     level = 'l2'
@@ -116,34 +146,76 @@ def load_maven_f_particle_flux(start_date, end_date, sensor):
 
     delta = end_date - start_date 
 
-    df_ion_list = []
-    df_electron_list = []
+    df_f_ion_list = []
+    df_f_electron_list = []
+    df_r_ion_list = []
+    df_r_electron_list = []
     for i in range(delta.days + 1):
         day = start_date + timedelta(days=i)
-        date = str(day)[:10].replace("-","")
-        filename = f'maven/data/sci/{instrument}/{level}/{start_year}/{start_month}/' \
-        f'mvn_{instrument}_{level}_{sensor}-{processed}-svy-full_{date}_v04_r03.cdf'
 
+        date = str(day)[:10].replace("-","")
+
+        current_month = date[4:6]
+        current_year = date[0:4]
+        pattern = (
+            f'maven/data/sci/{instrument}/{level}/{current_year}/{current_month}/'
+            f'mvn_{instrument}_{level}_{sensor}-{processed}-svy-full_{date}_v*_r*.cdf'
+        )
+        print(pattern)
+        (filename,) = DATA_DIR.glob(pattern)
         cdf_file = cdflib.CDF(DATA_DIR / filename)
         # variables = cdf_file.cdf_info().zVariables
 
         timestamps = cdf_file.varget('epoch')
-        current_ion_flux = cdf_file.varget('f_ion_flux')
-        current_electron_flux = cdf_file.varget('f_elec_flux')
+        current_f_ion_flux = cdf_file.varget('f_ion_flux')
+        current_f_electron_flux = cdf_file.varget('f_elec_flux')
 
 
-        df_f_ion_flux = pd.DataFrame(current_ion_flux, columns=f_ion_flux_column_labels)
+        current_r_ion_flux = cdf_file.varget('r_ion_flux')
+        current_r_electron_flux = cdf_file.varget('r_elec_flux')
+
+        quality_flag = cdf_file.varget('quality_flag')
+
+
+
+        attenuator_state = cdf_file.varget('attenuator_state')
+
+
+        df_f_ion_flux = pd.DataFrame(current_f_ion_flux, columns=f_ion_flux_column_labels)
         df_f_ion_flux['epoch'] = timestamps
         df_f_ion_flux['datetime'] = pd.to_datetime(cdflib.cdfepoch.to_datetime(df_f_ion_flux['epoch'].to_numpy()))
-        df_f_ion_flux.drop(['epoch'], axis=1, inplace=True)
-        df_ion_list.append(df_f_ion_flux)
+        df_f_ion_flux['quality_flag'] = quality_flag
+        df_f_ion_flux['attenuator_state'] = attenuator_state
+        df_f_ion_flux = df_f_ion_flux.drop(['epoch'], axis=1)
+        df_f_ion_list.append(df_f_ion_flux)
 
 
-        df_f_electron_flux = pd.DataFrame(current_electron_flux, columns=f_elec_flux_column_labels)
+        df_f_electron_flux = pd.DataFrame(current_f_electron_flux, columns=f_elec_flux_column_labels)
         df_f_electron_flux['epoch'] = timestamps
         df_f_electron_flux['datetime'] = pd.to_datetime(cdflib.cdfepoch.to_datetime(df_f_electron_flux['epoch'].to_numpy()))
-        df_f_electron_flux.drop(['epoch'], axis=1, inplace=True)
-        df_electron_list.append(df_f_electron_flux)
+        df_f_electron_flux['quality_flag'] = quality_flag
+        df_f_electron_flux['attenuator_state'] = attenuator_state
+        df_f_electron_flux = df_f_electron_flux.drop(['epoch'], axis=1)
+        df_f_electron_list.append(df_f_electron_flux)
+
+
+        df_r_ion_flux = pd.DataFrame(current_r_ion_flux, columns=f_ion_flux_column_labels)
+        df_r_ion_flux['epoch'] = timestamps
+        df_r_ion_flux['datetime'] = pd.to_datetime(cdflib.cdfepoch.to_datetime(df_r_ion_flux['epoch'].to_numpy()))
+        df_r_ion_flux['quality_flag'] = quality_flag
+        df_r_ion_flux['attenuator_state'] = attenuator_state
+
+        df_r_ion_flux = df_r_ion_flux.drop(['epoch'], axis=1)
+        df_r_ion_list.append(df_r_ion_flux)
+
+
+        df_r_electron_flux = pd.DataFrame(current_r_electron_flux, columns=f_elec_flux_column_labels)
+        df_r_electron_flux['epoch'] = timestamps
+        df_r_electron_flux['datetime'] = pd.to_datetime(cdflib.cdfepoch.to_datetime(df_r_electron_flux['epoch'].to_numpy()))
+        df_r_electron_flux['quality_flag'] = quality_flag
+        df_r_electron_flux['attenuator_state'] = attenuator_state
+        df_r_electron_flux = df_r_electron_flux.drop(['epoch'], axis=1)
+        df_r_electron_list.append(df_r_electron_flux)
 
 
         # energies = cdf_file.varget('f_elec_energy')
@@ -151,15 +223,12 @@ def load_maven_f_particle_flux(start_date, end_date, sensor):
         # print(energies.shape, energies)
         # print(denergies)
 
-    combined_ion = pd.concat(df_ion_list, ignore_index=True)
-    combined_electron = pd.concat(df_electron_list, ignore_index=True)
-    return combined_ion, combined_electron
+    combined_ion_f = pd.concat(df_f_ion_list, ignore_index=True)
+    combined_electron_f = pd.concat(df_f_electron_list, ignore_index=True)
+    combined_ion_r = pd.concat(df_r_ion_list, ignore_index=True)
+    combined_electron_r = pd.concat(df_r_electron_list, ignore_index=True)
+    return combined_ion_f, combined_electron_f, combined_ion_r, combined_electron_r
     
-def load_maven_f_electron_flux():
-    print("yay")
-
-def load_maven_r_ion_flux():
-    print("yay")
 
 def load_maven_data():
     instrument = 'sep'
@@ -227,10 +296,15 @@ def load_maven_data():
     #end_year = end_date[0:4]
     #end_month = end_date[5:7]
     #end_day = end_date[-2:]
+
 if __name__ == "__main__":
-    # retrieve_data()
-    # load_maven_data()
-    # explore_data()
     
-    a, b = load_maven_f_particle_flux(start_date='2024-03-17', end_date='2024-03-18', 
-                                      sensor='s1')
+    retrieve_data()
+    # load_maven_data()
+    #explore_data()
+    #retrieve_data_for_aurora_paper()
+    retrieve_data()
+    # start_date = '2024-03-17'
+    # end_date = '2024-03-18'
+    # sensor = 's1'
+    # load_maven_particle_flux(start_date, end_date, sensor)
