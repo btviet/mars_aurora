@@ -16,5 +16,5 @@ from paths import get_project_root, get_data_dir
 
 
 DATA_DIR = get_data_dir()
-
+FIGURE_DIR = get_project_root() / "figures/"
 

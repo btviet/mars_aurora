@@ -161,7 +161,7 @@ def load_maven_particle_flux(start_date, end_date, sensor):
             f'maven/data/sci/{instrument}/{level}/{current_year}/{current_month}/'
             f'mvn_{instrument}_{level}_{sensor}-{processed}-svy-full_{date}_v*_r*.cdf'
         )
-        print(pattern)
+
         (filename,) = DATA_DIR.glob(pattern)
         cdf_file = cdflib.CDF(DATA_DIR / filename)
         # variables = cdf_file.cdf_info().zVariables
@@ -303,8 +303,15 @@ if __name__ == "__main__":
     # load_maven_data()
     #explore_data()
     #retrieve_data_for_aurora_paper()
-    retrieve_data()
     # start_date = '2024-03-17'
     # end_date = '2024-03-18'
-    # sensor = 's1'
-    # load_maven_particle_flux(start_date, end_date, sensor)
+    start_date =  datetime.strptime("2024-03-17 06:45:00", "%Y-%m-%d %H:%M:%S")
+    end_date = datetime.strptime("2024-03-19 06:45:00", "%Y-%m-%d %H:%M:%S")
+    start_str = start_date.strftime("%Y-%m-%d")
+    end_str = end_date.strftime("%Y-%m-%d")
+    
+    
+    sensor = 's1'
+    combined_ion_f, combined_electron_f, combined_ion_r, combined_electron_r =load_maven_particle_flux(start_str, end_str, sensor)
+    print(combined_electron_f)
+    print(combined_electron_f.columns)
